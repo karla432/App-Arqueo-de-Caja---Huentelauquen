@@ -521,6 +521,11 @@ class ArqueoEfectivo(models.Model):
     fondo_inicial = dinero(default=0)
     gastos_autorizados = dinero(default=0)
     contado = dinero(null=True, blank=True)
+    # Conteo por denominación (Karla, 2026-12-10 — reemplaza el Excel
+    # paralelo): {"20000": 10, "10000": 40, ...} en CANTIDAD de billetes o
+    # monedas. `contado` es siempre la suma de este desglose cuando existe;
+    # queda vacío en los días contados antes de esta mejora (solo total).
+    desglose_contado = models.JSONField(default=dict, blank=True)
     diferencia = dinero(null=True, blank=True)
     autorizado_por = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,

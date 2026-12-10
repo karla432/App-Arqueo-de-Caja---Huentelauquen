@@ -9,8 +9,9 @@ from django.views.decorators.http import require_POST
 from nucleo.descargas import archivo_no_disponible, entregar_archivo
 from nucleo.permisos import Permiso, PermisoDenegado, es_de_lectura, requiere, tiene_permiso
 from nucleo.arqueo_servicio import (
-    AsignacionCajeraInvalida, AutorizacionInvalida, ConteoInvalido, GastoCajaInvalido,
-    asignar_cajera, autorizar_diferencia, preparar_arqueos_del_dia, registrar_conteo, registrar_gasto_caja,
+    DENOMINACIONES, AsignacionCajeraInvalida, AutorizacionInvalida, ConteoInvalido, GastoCajaInvalido,
+    asignar_cajera, autorizar_diferencia, consolidado_por_denominacion, filas_desglose,
+    preparar_arqueos_del_dia, registrar_conteo, registrar_gasto_caja,
 )
 from nucleo.carga_servicio import (
     ArchivoInvalido, CargaDuplicada, CargaEnConflicto, procesar_carga, procesar_carga_pos, validaciones_de_carga,
@@ -269,6 +270,8 @@ def arqueo_efectivo(request, fecha):
         "arqueos": arqueos,
         "consolidado": consolidado,
         "arqueo_actual": arqueo_actual,
+        "desglose_actual": filas_desglose(arqueo_actual.desglose_contado if arqueo_actual else {}),
+        "consolidado_denominaciones": consolidado_por_denominacion(arqueos),
         "motivos_diferencia": MotivoResolucion.objects.filter(
             aplica_a=MotivoResolucion.AplicaA.DIFERENCIA_CAJA, activo=True,
         ),
@@ -314,13 +317,17 @@ def registrar_conteo_view(request, arqueo_id):
         # devolución"; si el formulario no lo envía, se conserva el valor
         # que ya había, nunca se resetea a $0.
         gastos_autorizados = Decimal(request.POST.get("gastos_autorizados") or str(arqueo.gastos_autorizados))
-        # Se acepta como se escribe en Chile: "60.000", "$60.000" o "60000".
-        texto_total = request.POST.get("total_contado", "").replace("$", "").replace(".", "").replace(" ", "").strip()
-        if not texto_total:
-            raise ConteoInvalido("Escribe el total de efectivo contado.")
+        # Conteo por denominación (Karla, 2026-12-10): obligatorio. El total
+        # contado ya no se teclea; sale de la suma de billetes y monedas.
+        desglose = {
+            str(d): request.POST.get(f"den_{d}", "").replace(".", "").replace(" ", "").strip()
+            for d in DENOMINACIONES
+        }
+        if not any(desglose.values()):
+            raise ConteoInvalido("Ingresa la cantidad de billetes y monedas contados (al menos una denominación).")
         registrar_conteo(
             arqueo, fondo_inicial=fondo_inicial, gastos_autorizados=gastos_autorizados,
-            total_contado=Decimal(texto_total), usuario=request.user,
+            desglose=desglose, usuario=request.user,
         )
         messages.success(request, f"Conteo de {arqueo.caja} registrado.")
     except (ConteoInvalido, InvalidOperation, ValueError) as exc:

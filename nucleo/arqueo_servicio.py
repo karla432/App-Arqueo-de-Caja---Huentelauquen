@@ -6,7 +6,7 @@ por diferencia entre lo que la venta implica y lo que hay físicamente,
 total en $0 que esconde un sobrante y un faltante en dos cajas distintas
 no es un día cuadrado).
 """
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.db import models, transaction
 
@@ -91,22 +91,107 @@ class ConteoInvalido(Exception):
     pass
 
 
+# Denominaciones del conteo (Karla, 2026-12-10 — las mismas del Excel que
+# se usaba en paralelo). Orden de mayor a menor, como se cuenta la caja.
+BILLETES = (20000, 10000, 5000, 2000, 1000)
+MONEDAS = (500, 100, 50, 10)
+DENOMINACIONES = BILLETES + MONEDAS
+
+
+def normalizar_desglose(desglose: dict) -> dict[str, int]:
+    """Valida y deja el desglose como {"20000": 10, ...} con todas las
+    denominaciones (las vacías en 0). Las cantidades son enteros ≥ 0."""
+    limpio: dict[str, int] = {}
+    validas = {str(d) for d in DENOMINACIONES}
+    for clave, cantidad in (desglose or {}).items():
+        clave = str(clave)
+        if clave not in validas:
+            raise ConteoInvalido(f"${clave} no es una denominación del conteo.")
+        try:
+            n = int(Decimal(str(cantidad if cantidad not in (None, "") else 0)))
+        except (InvalidOperation, ValueError):
+            raise ConteoInvalido(f"La cantidad de ${int(clave):,} no es un número.".replace(",", "."))
+        if Decimal(str(cantidad or 0)) != n or n < 0:
+            raise ConteoInvalido(f"La cantidad de ${int(clave):,} debe ser un número entero, sin negativos.".replace(",", "."))
+        limpio[clave] = n
+    return {str(d): limpio.get(str(d), 0) for d in DENOMINACIONES}
+
+
+def total_desglose(desglose: dict) -> Decimal:
+    return sum((Decimal(d) * int(desglose.get(str(d), 0) or 0) for d in DENOMINACIONES), Decimal(0))
+
+
+def filas_desglose(desglose: dict) -> list[dict]:
+    """Para mostrar: una fila por denominación con cantidad y monto."""
+    return [
+        {"denominacion": d, "tipo": "Billete" if d in BILLETES else "Moneda",
+         "cantidad": int(desglose.get(str(d), 0) or 0),
+         "monto": Decimal(d) * int(desglose.get(str(d), 0) or 0)}
+        for d in DENOMINACIONES
+    ]
+
+
+def consolidado_por_denominacion(arqueos) -> dict:
+    """Suma por denominación de todas las cajas del día: es el detalle del
+    efectivo que se lleva al banco (todo lo contado se deposita — Karla,
+    2026-12-10). Las cajas contadas solo con total (antes de la mejora)
+    se informan aparte para que el consolidado no parezca completo."""
+    suma = {str(d): 0 for d in DENOMINACIONES}
+    sin_desglose = []
+    for a in arqueos:
+        if a.contado is None:
+            continue
+        if not a.desglose_contado:
+            sin_desglose.append(a.caja)
+            continue
+        for d in DENOMINACIONES:
+            suma[str(d)] += int(a.desglose_contado.get(str(d), 0) or 0)
+    filas = filas_desglose(suma)
+    return {
+        "filas": filas,
+        "total": sum((f["monto"] for f in filas), Decimal(0)),
+        "billetes": sum((f["monto"] for f in filas if f["tipo"] == "Billete"), Decimal(0)),
+        "monedas": sum((f["monto"] for f in filas if f["tipo"] == "Moneda"), Decimal(0)),
+        "cajas_sin_desglose": sin_desglose,
+    }
+
+
 @transaction.atomic
 def registrar_conteo(arqueo: ArqueoEfectivo, *, fondo_inicial: Decimal, gastos_autorizados: Decimal,
-                      total_contado: Decimal, usuario) -> ArqueoEfectivo:
-    """Guarda el total de efectivo contado de la caja. Karla (2026-09-21):
-    la persona de ingresos digita solo el total por caja, no el desglose
-    por denominación (D8 queda sin efecto)."""
+                      total_contado: Decimal | None = None, desglose: dict | None = None,
+                      usuario) -> ArqueoEfectivo:
+    """Guarda el efectivo contado de la caja.
+
+    Karla (2026-12-10): el conteo se ingresa por denominación (cantidad de
+    billetes y monedas) y el total contado es la suma del desglose — ya no
+    se teclea a mano. `total_contado` sin desglose se mantiene solo para
+    compatibilidad (cargas y pruebas antiguas); si llegan los dos, deben
+    coincidir."""
     exigir(usuario, Permiso.OPERAR, "Tu perfil no puede registrar el conteo.")
+    if desglose is not None:
+        desglose = normalizar_desglose(desglose)
+        calculado = total_desglose(desglose)
+        if total_contado is not None and Decimal(total_contado) != calculado:
+            raise ConteoInvalido(
+                f"El total (${Decimal(total_contado):,.0f}) no coincide con la suma del desglose "
+                f"(${calculado:,.0f}).".replace(",", ".")
+            )
+        total_contado = calculado
+    if total_contado is None:
+        raise ConteoInvalido("Ingresa el conteo de billetes y monedas.")
     total_contado = Decimal(total_contado)
     if total_contado < 0:
         raise ConteoInvalido("El conteo no puede dar un total negativo.")
 
-    valor_anterior = {"contado": str(arqueo.contado), "fondo_inicial": str(arqueo.fondo_inicial)}
+    valor_anterior = {
+        "contado": str(arqueo.contado), "fondo_inicial": str(arqueo.fondo_inicial),
+        "desglose": arqueo.desglose_contado or {},
+    }
 
     arqueo.fondo_inicial = fondo_inicial
     arqueo.gastos_autorizados = gastos_autorizados
     arqueo.contado = total_contado
+    arqueo.desglose_contado = desglose or {}
     arqueo.diferencia = total_contado - (arqueo.esperado + fondo_inicial - gastos_autorizados)
     # Una diferencia nueva invalida cualquier autorización u visado previo
     # (no se arrastra una autorización a un número distinto).
@@ -119,7 +204,10 @@ def registrar_conteo(arqueo: ArqueoEfectivo, *, fondo_inicial: Decimal, gastos_a
     EventoAuditoria.objects.create(
         dia=arqueo.dia, entidad="ArqueoEfectivo", entidad_id=str(arqueo.pk), accion="registrar_conteo",
         valor_anterior=valor_anterior,
-        valor_posterior={"contado": str(total_contado), "diferencia": str(arqueo.diferencia)},
+        valor_posterior={
+            "contado": str(total_contado), "diferencia": str(arqueo.diferencia),
+            "desglose": arqueo.desglose_contado,
+        },
         usuario=usuario,
     )
 

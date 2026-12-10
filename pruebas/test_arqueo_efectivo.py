@@ -239,21 +239,99 @@ def test_vista_registrar_gasto_caja(client, usuario, dia_con_ventas):
     assert arqueo.gastos.get().boleta_asociada == "B0000123"
 
 
-@pytest.mark.parametrize("escrito", ["62000", "62.000", "$62.000", " 62 000 "])
-def test_la_vista_acepta_el_total_contado_como_se_escribe_en_chile(client, usuario, dia_con_ventas, escrito):
-    client.force_login(usuario)
-    arqueo = ArqueoEfectivo.objects.filter(dia=dia_con_ventas).first() or preparar_arqueos_del_dia(dia_con_ventas)[0]
-    client.post(reverse("registrar_conteo", args=[arqueo.pk]), {"fondo_inicial": "0", "total_contado": escrito})
-    arqueo.refresh_from_db()
-    assert arqueo.contado == 62000
+# ---------------------- conteo por denominación (Karla, 2026-12-10)
+# Nathaly cuenta cantidad de billetes y monedas por caja; el total contado es
+# la suma del desglose y el consolidado por denominación es el depósito.
 
-
-def test_la_vista_rechaza_un_conteo_sin_total(client, usuario, dia_con_ventas):
+def test_la_vista_calcula_el_total_desde_billetes_y_monedas(client, usuario, dia_con_ventas):
     client.force_login(usuario)
     arqueo = preparar_arqueos_del_dia(dia_con_ventas)[0]
-    client.post(reverse("registrar_conteo", args=[arqueo.pk]), {"fondo_inicial": "0", "total_contado": ""})
+    # 2 x 20.000 + 2 x 10.000 + 3 x 500 + 5 x 100 = 62.000
+    client.post(reverse("registrar_conteo", args=[arqueo.pk]), {
+        "fondo_inicial": "0", "den_20000": "2", "den_10000": "2", "den_500": "3", "den_100": "5",
+    })
+    arqueo.refresh_from_db()
+    assert arqueo.contado == 62000
+    assert arqueo.desglose_contado["20000"] == 2
+    assert arqueo.desglose_contado["5000"] == 0
+    assert arqueo.diferencia == 62000 - arqueo.esperado
+
+
+def test_la_vista_rechaza_un_conteo_sin_denominaciones(client, usuario, dia_con_ventas):
+    client.force_login(usuario)
+    arqueo = preparar_arqueos_del_dia(dia_con_ventas)[0]
+    client.post(reverse("registrar_conteo", args=[arqueo.pk]), {"fondo_inicial": "0", "total_contado": "62000"})
     arqueo.refresh_from_db()
     assert arqueo.contado is None
+
+
+@pytest.mark.parametrize("cantidad", ["-1", "2.5", "abc"])
+def test_rechaza_cantidades_invalidas(dia_con_ventas, usuario, cantidad):
+    from nucleo.arqueo_servicio import ConteoInvalido
+    arqueo = preparar_arqueos_del_dia(dia_con_ventas)[0]
+    with pytest.raises(ConteoInvalido):
+        registrar_conteo(arqueo, fondo_inicial=Decimal(0), gastos_autorizados=Decimal(0),
+                          desglose={"10000": cantidad}, usuario=usuario)
+    arqueo.refresh_from_db()
+    assert arqueo.contado is None
+
+
+def test_rechaza_denominacion_inexistente(dia_con_ventas, usuario):
+    from nucleo.arqueo_servicio import ConteoInvalido
+    arqueo = preparar_arqueos_del_dia(dia_con_ventas)[0]
+    with pytest.raises(ConteoInvalido):
+        registrar_conteo(arqueo, fondo_inicial=Decimal(0), gastos_autorizados=Decimal(0),
+                          desglose={"3000": 1}, usuario=usuario)
+
+
+def test_total_y_desglose_distintos_se_rechazan(dia_con_ventas, usuario):
+    from nucleo.arqueo_servicio import ConteoInvalido
+    arqueo = preparar_arqueos_del_dia(dia_con_ventas)[0]
+    with pytest.raises(ConteoInvalido):
+        registrar_conteo(arqueo, fondo_inicial=Decimal(0), gastos_autorizados=Decimal(0),
+                          total_contado=Decimal(50000), desglose={"20000": 2}, usuario=usuario)
+
+
+def test_consolidado_por_denominacion_suma_todas_las_cajas_y_cuadra_con_el_deposito(dia_con_ventas, usuario):
+    from nucleo.arqueo_servicio import consolidado_por_denominacion
+    from nucleo.depositos_servicio import _monto_esperado
+    caja1, caja2 = sorted(preparar_arqueos_del_dia(dia_con_ventas), key=lambda a: a.caja)
+    registrar_conteo(caja1, fondo_inicial=Decimal(0), gastos_autorizados=Decimal(0),
+                      desglose={"20000": 2, "10000": 1, "10": 3}, usuario=usuario)  # 50.030
+    registrar_conteo(caja2, fondo_inicial=Decimal(0), gastos_autorizados=Decimal(0),
+                      desglose={"10000": 1, "5000": 1, "10": 2}, usuario=usuario)  # 15.020
+    arqueos = list(ArqueoEfectivo.objects.filter(dia=dia_con_ventas))
+    cons = consolidado_por_denominacion(arqueos)
+    por_den = {f["denominacion"]: f["cantidad"] for f in cons["filas"]}
+    assert por_den[20000] == 2 and por_den[10000] == 2 and por_den[5000] == 1 and por_den[10] == 5
+    assert cons["total"] == 65050
+    assert cons["billetes"] == 65000 and cons["monedas"] == 50
+    assert cons["cajas_sin_desglose"] == []
+    assert cons["total"] == _monto_esperado(dia_con_ventas)
+
+
+def test_consolidado_avisa_cajas_contadas_solo_con_total(dia_con_ventas, usuario):
+    from nucleo.arqueo_servicio import consolidado_por_denominacion
+    caja1, caja2 = sorted(preparar_arqueos_del_dia(dia_con_ventas), key=lambda a: a.caja)
+    registrar_conteo(caja1, fondo_inicial=Decimal(0), gastos_autorizados=Decimal(0),
+                      total_contado=Decimal(50000), usuario=usuario)  # día antiguo: solo total
+    registrar_conteo(caja2, fondo_inicial=Decimal(0), gastos_autorizados=Decimal(0),
+                      desglose={"5000": 3}, usuario=usuario)
+    cons = consolidado_por_denominacion(list(ArqueoEfectivo.objects.filter(dia=dia_con_ventas)))
+    assert cons["cajas_sin_desglose"] == ["CAJA 1"]
+    assert cons["total"] == 15000
+
+
+def test_la_pantalla_muestra_el_contador_y_el_consolidado(client, usuario, dia_con_ventas):
+    client.force_login(usuario)
+    arqueo = preparar_arqueos_del_dia(dia_con_ventas)[0]
+    registrar_conteo(arqueo, fondo_inicial=Decimal(0), gastos_autorizados=Decimal(0),
+                      desglose={"20000": 10, "100": 1}, usuario=usuario)
+    resp = client.get(reverse("arqueo_efectivo", args=[FECHA.isoformat()]) + f"?caja={arqueo.pk}")
+    html = resp.content.decode()
+    assert 'name="den_20000"' in html and 'value="10"' in html
+    assert "Depósito del día por denominación" in html
+    assert "200.100" in html
 
 
 # ---------------------- guías de despacho pagadas en efectivo (Tesorero, 2026-09-22)
