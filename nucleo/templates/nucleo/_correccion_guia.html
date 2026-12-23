@@ -1,0 +1,50 @@
+{% load formato %}
+{# Corregir el medio de pago de una guía (Karla, 2026-12-23): la Encargada solicita, el Jefe de Contabilidad o la Gerente aprueba. #}
+{% if pista_efectivo %}
+<div style="margin-bottom:16px;padding:14px 18px;background:#FDF3E3;border-left:3px solid var(--hu-warn);font-size:13px;line-height:1.55">
+  <strong style="color:var(--hu-warn)">Posible pago en efectivo.</strong> {{ d.caja }} tiene un sobrante de ${{ pista_efectivo|miles }}, parecido a los ${{ d.monto_tarjeta|miles }} de esta guía. Si se pagó en efectivo, corrige el medio de pago en vez de autorizar la diferencia de caja.
+</div>
+{% endif %}
+{% if correccion_pendiente %}
+{% with s=correccion_pendiente %}
+<div style="margin-bottom:16px;padding:14px 18px;background:#FDF3E3;border-left:3px solid var(--hu-warn);font-size:13px;line-height:1.55">
+  <strong style="color:var(--hu-warn)">Corrección pendiente de aprobación</strong> ·
+  {% if s.confirma_medio %}mantener {{ s.valor_anterior.texto }} y justificar que no aparece el cobro{% else %}{{ s.valor_anterior.texto|default:"Sin medio" }} → <strong>{{ s.get_medio_nuevo_display }}</strong>{% endif %}<br>
+  Solicitada por {{ s.solicitada_por }} el {{ s.solicitada_en|date:"d-m-Y H:i" }}. Motivo: «{{ s.motivo }}»
+  {% if puede_resolver_correccion %}
+  <form method="post" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+    {% csrf_token %}
+    <input class="cfg-in" type="text" name="comentario" placeholder="Comentario (obligatorio para rechazar)" style="flex:1;min-width:220px">
+    <button type="submit" class="btn" formaction="{% url 'aprobar_correccion_guia' solicitud_id=s.pk %}">Aprobar corrección</button>
+    <button type="submit" class="btn btn-2" formaction="{% url 'rechazar_correccion_guia' solicitud_id=s.pk %}">Rechazar</button>
+  </form>
+  {% else %}
+  <div style="margin-top:4px;color:var(--hu-gray)">Debe aprobarla el Jefe de Contabilidad o la Gerente (no quien la solicitó).</div>
+  {% endif %}
+</div>
+{% endwith %}
+{% elif puede_solicitar_correccion %}
+<details class="card" style="margin-bottom:16px;padding:12px 18px;font-size:13px" {% if pista_efectivo %}open{% endif %}>
+  <summary style="cursor:pointer;color:var(--hu-maroon);font-weight:700">¿El medio de pago está mal o no aparece el cobro? Solicitar corrección</summary>
+  <form method="post" action="{% url 'solicitar_correccion_guia' documento_id=d.pk %}" style="margin-top:12px">
+    {% csrf_token %}
+    <label class="cfg-nota" for="medio-correccion">Medio con que realmente se pagó (hoy: {{ d.forma_pago_texto|default:"sin medio" }})</label>
+    <select class="cfg-in" id="medio-correccion" name="medio" required style="min-width:260px;margin-bottom:10px">
+      <option value="">Elegir...</option>
+      {% for valor, nombre in medios_correccion %}{% if valor != d.forma_pago %}<option value="{{ valor }}">{{ nombre }}</option>{% endif %}{% endfor %}
+      {% if d.monto_tarjeta %}<option value="mantener">Está bien como {{ d.forma_pago_texto }}: justificar que no aparece el cobro</option>{% endif %}
+    </select>
+    <label class="cfg-nota" for="motivo-correccion">Motivo y respaldo</label>
+    <textarea class="cfg-in" id="motivo-correccion" name="motivo" required rows="2" style="width:100%" placeholder="Ej. la cajera marcó débito, pero el cliente pagó en efectivo; coincide con el sobrante de la caja"></textarea>
+    <div class="cfg-nota" style="margin:6px 0 10px">Al aprobarse se recalculan la caja y la conciliación del día. La factura y el comprobante de la guía se conservan.</div>
+    <button type="submit" class="btn btn-2">Solicitar corrección</button>
+  </form>
+</details>
+{% endif %}
+{% if correcciones_resueltas %}
+<div style="margin-bottom:16px;font-size:12.5px;color:var(--hu-gray)">
+  {% for s in correcciones_resueltas %}
+  <div>Corrección {{ s.get_estado_display|lower }} · {{ s.valor_anterior.texto|default:"Sin medio" }} → {% if s.confirma_medio %}se mantiene{% else %}{{ s.get_medio_nuevo_display }}{% endif %} · pedida por {{ s.solicitada_por }}, resuelta por {{ s.resuelta_por }} el {{ s.resuelta_en|date:"d-m-Y H:i" }} · «{{ s.motivo }}»{% if s.comentario_resolucion %} · «{{ s.comentario_resolucion }}»{% endif %}</div>
+  {% endfor %}
+</div>
+{% endif %}

@@ -10,9 +10,9 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from nucleo.permisos import Permiso, es_de_lectura, requiere, tiene_permiso
-from nucleo.models import RegularizacionDocumento
+from nucleo.models import RegularizacionDocumento, SolicitudCorreccionGuia
 from nucleo.documentos_servicio import nivel_usuario
-from nucleo import notas_credito_servicio as nc
+from nucleo import correccion_guia_servicio as cg, notas_credito_servicio as nc
 from nucleo.regularizacion_servicio import (
     RegularizacionInvalida, clasificar_documento, regularizar,
 )
@@ -46,7 +46,54 @@ def regularizacion_documentos(request):
         "boletas_candidatas": nc.boletas_candidatas(documento_actual) if documento_actual and documento_actual.tipo == "CRED" else [],
         "requiere_segunda_firma": nc.requiere_segunda_firma(documento_actual) if documento_actual and documento_actual.tipo == "CRED" else False,
         "umbral_firma": nc.umbral("umbral_visado_perdida"),
+        **_contexto_correccion(documento_actual, request.user),
     })
+
+
+def _contexto_correccion(guia, usuario) -> dict:
+    """Corrección del medio de pago de una guía (Karla, 2026-12-23)."""
+    if guia is None or guia.tipo != RegularizacionDocumento.Tipo.GUIA:
+        return {}
+    pendiente = guia.correcciones.filter(estado="pendiente").select_related("solicitada_por").first()
+    return {
+        "correccion_pendiente": pendiente,
+        "correcciones_resueltas": guia.correcciones.exclude(estado="pendiente").select_related("solicitada_por", "resuelta_por"),
+        "puede_resolver_correccion": bool(pendiente) and tiene_permiso(usuario, Permiso.VALIDAR)
+                                     and pendiente.solicitada_por_id != usuario.pk,
+        "puede_solicitar_correccion": not pendiente and tiene_permiso(usuario, Permiso.OPERAR)
+                                      and not cg.motivo_para_no_corregir(guia),
+        "medios_correccion": [(m.value, m.label) for m in cg.MEDIOS],
+        "pista_efectivo": cg.pista_efectivo(guia),
+    }
+
+
+@requiere(Permiso.OPERAR)
+@require_POST
+def solicitar_correccion_guia_view(request, documento_id):
+    documento = get_object_or_404(RegularizacionDocumento, pk=documento_id)
+    try:
+        cg.solicitar(documento, medio=request.POST.get("medio", ""), motivo=request.POST.get("motivo", ""), usuario=request.user)
+        messages.success(request, "Corrección solicitada: debe aprobarla el Jefe de Contabilidad o la Gerente.")
+    except cg.CorreccionInvalida as exc:
+        messages.error(request, str(exc))
+    return _volver_a(documento)
+
+
+@requiere(Permiso.VALIDAR)
+@require_POST
+def resolver_correccion_guia_view(request, solicitud_id, accion):
+    solicitud = get_object_or_404(SolicitudCorreccionGuia, pk=solicitud_id)
+    comentario = request.POST.get("comentario", "")
+    try:
+        if accion == "aprobar":
+            cg.aprobar(solicitud, request.user, comentario)
+            messages.success(request, "Corrección aprobada: se recalcularon la caja y la conciliación del día.")
+        else:
+            cg.rechazar(solicitud, request.user, comentario)
+            messages.success(request, "Corrección rechazada.")
+    except cg.CorreccionInvalida as exc:
+        messages.error(request, str(exc))
+    return _volver_a(solicitud.documento)
 
 
 @requiere(Permiso.OPERAR)

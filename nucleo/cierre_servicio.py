@@ -56,7 +56,20 @@ def estado_checklist(dia: DiaArqueo) -> dict:
     from nucleo.notas_credito_servicio import notas_sin_evidencia
     notas_pendientes = list(notas_sin_evidencia(dia))
 
+    from nucleo.correccion_guia_servicio import guias_sin_cobro, solicitudes_pendientes
+    sin_cobro = guias_sin_cobro(dia)
+    correcciones = solicitudes_pendientes(dia).count()
+
     return {
+        "guias_con_cobro": {
+            "ok": not sin_cobro and not correcciones,
+            "detalle": (
+                f"{correcciones} corrección(es) de medio de pago por aprobar" if correcciones
+                else f"{len(sin_cobro)} guía(s) con tarjeta sin cobro del proveedor "
+                     f"({', '.join(folio_corto(g.folio) for g in sin_cobro)}) — corrige el medio de pago o justifica el cobro"
+                if sin_cobro else "Todas las guías con tarjeta tienen su cobro"
+            ),
+        },
         "notas_credito_verificadas": {
             "ok": not notas_pendientes,
             "detalle": (
@@ -141,7 +154,7 @@ def puede_aprobar(dia: DiaArqueo) -> bool:
 
 ACCIONES_DE_PREPARACION = (
     "registrar_conteo", "registrar_gasto_caja", "asignar_cajera", "asignar_factura_guia", "asignar_boleta_otros_ingresos",
-    "ejecutar_conciliacion", "carga_archivo",
+    "ejecutar_conciliacion", "carga_archivo", "solicitar_correccion_guia",
 )
 
 

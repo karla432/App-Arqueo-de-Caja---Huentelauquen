@@ -425,12 +425,22 @@ def cierre_y_exportacion(request, fecha):
     return render(request, "nucleo/cierre_exportacion.html", contexto)
 
 
+def _url_guia_por_corregir(dia) -> str:
+    """Abre directo la primera guía que falta resolver (también si ya está regularizada)."""
+    from django.urls import reverse
+    from nucleo.correccion_guia_servicio import guias_sin_cobro, solicitudes_pendientes
+    pendiente = solicitudes_pendientes(dia).first()
+    guias = [pendiente.documento] if pendiente else guias_sin_cobro(dia)
+    return reverse("regularizacion_documentos") + "?estado=" + (f"&documento={guias[0].pk}" if guias else "")
+
+
 def _filas_del_checklist(dia, checklist: dict) -> list[dict]:
     """La lista de verificación con su título, si bloquea el cierre y a dónde ir a resolverla (Karla, 2026-09-25)."""
     from django.urls import reverse
     fecha = dia.fecha.isoformat()
     regularizacion = reverse("regularizacion_documentos") + "?estado=pendiente"
     plan = [
+        ("guias_con_cobro", "Guías con tarjeta cotejadas con su cobro", _url_guia_por_corregir(dia), "Resolver →"),
         ("notas_credito_verificadas", "Respaldo de las notas de crédito", regularizacion, "Resolver →"),
         ("documentos_sin_clasificar", "Documentos del libro clasificados", regularizacion, "Clasificar →"),
         ("conciliacion_ejecutada", "Conciliación del día", None, ""),

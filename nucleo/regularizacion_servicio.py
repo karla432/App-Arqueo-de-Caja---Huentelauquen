@@ -234,6 +234,14 @@ def avisos_efectivo_guias(dia: DiaArqueo) -> list[str]:
             f"Documento con código {doc.codigo_original!r} (folio {doc.folio}, ${doc.monto:,.0f}) sin clasificar — "
             "no tiene ningún efecto en caja ni en ventas hasta que se clasifique en Regularización de Documentos."
         )
+    from nucleo.correccion_guia_servicio import guias_sin_cobro, pista_efectivo
+    for doc in guias_sin_cobro(dia):
+        aviso = (f"Guía {folio_corto(doc.folio)} (${doc.monto_tarjeta:,.0f} con tarjeta, {doc.caja or 'sin caja'}): "
+                 "no tiene cobro del proveedor y bloquea el cierre del día.")
+        if pista_efectivo(doc) is not None:
+            aviso += (" El sobrante de la caja es parecido: posible pago en efectivo. No autorices la diferencia; "
+                      "corrige el medio de pago en Regularización de Documentos.")
+        avisos.append(aviso)
     return avisos
 
 
@@ -319,7 +327,9 @@ def regularizar(
     cambiar acá — debe ser exactamente la que Resto ya declaró para este
     documento (`crear_desde_libro` la dejó en `documento.forma_pago`), no
     una que la Encargada elija a mano. Si viene vacía (medios mezclados,
-    caso raro) hay que corregirlo en el origen, no adivinar cuál puso."""
+    caso raro) hay que corregirlo en el origen, no adivinar cuál puso.
+    Desde 2026-12-23 una guía mal declarada se corrige aparte, con doble firma
+    (ver nucleo.correccion_guia_servicio)."""
     exigir(usuario, Permiso.OPERAR, "Tu perfil no puede regularizar documentos.")
     if documento.estado == RegularizacionDocumento.Estado.REGULARIZADO:
         raise RegularizacionInvalida("Este documento ya fue regularizado.")

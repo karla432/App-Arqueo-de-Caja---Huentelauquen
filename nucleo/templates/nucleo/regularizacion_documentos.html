@@ -148,6 +148,8 @@
       </div>
       {% endif %}
 
+      {% if d.tipo == "DES" %}{% include "nucleo/_correccion_guia.html" %}{% endif %}
+
       {% if d.estado == "pendiente" and d.tipo == "DES" %}
       <div class="kick" style="margin-bottom:10px">{% if d.tipo == "DES" %}Registrar la factura asociada{% else %}Registrar a qué documento afecta{% endif %}</div>
       <form method="post" action="{% url 'regularizar_documento' documento_id=d.pk %}" enctype="multipart/form-data" class="card" style="padding:18px 20px">
@@ -159,7 +161,7 @@
           </div>
           <div><label class="cfg-nota">Fecha del documento relacionado</label><input class="cfg-in" style="width:100%" type="date" name="fecha_documento_relacionado" value="{{ hoy|date:'Y-m-d' }}"></div>
           <div>
-            <label class="cfg-nota">Forma de pago — la que quedó en el cotejo de Resto, no se puede cambiar acá</label>
+            <label class="cfg-nota">Forma de pago vigente — si está mal, pide la corrección arriba</label>
             {% if d.tiene_forma_de_pago %}
             <input class="cfg-in" style="width:100%" type="text" value="{{ d.forma_pago_texto }}" disabled>
             {% else %}

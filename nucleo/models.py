@@ -1194,3 +1194,41 @@ class SolicitudAnulacionCarga(models.Model):
     def fuentes_texto(self) -> str:
         nombres = dict(LoteCarga.Fuente.choices)
         return ", ".join(nombres.get(f, f) for f in self.fuentes)
+
+
+class SolicitudCorreccionGuia(models.Model):
+    """Corregir el medio de pago de una guía (Karla, 2026-12-23: la guía 21520 se pagó en efectivo y Resto la
+    trajo como débito). Solicita la Encargada con motivo; aprueba el Jefe de Contabilidad o la Gerente (nunca
+    quien la solicitó). Ver nucleo.correccion_guia_servicio."""
+
+    class Estado(models.TextChoices):
+        PENDIENTE = "pendiente", "Pendiente de aprobación"
+        APROBADA = "aprobada", "Aprobada"
+        RECHAZADA = "rechazada", "Rechazada"
+
+    # CASCADE: si se anula la carga del POS, la guía se borra con sus solicitudes; la bitácora las conserva.
+    documento = models.ForeignKey(RegularizacionDocumento, related_name="correcciones", on_delete=models.CASCADE)
+    # Vacío = mantener el medio que tenía y justificar que no aparece el cobro del proveedor.
+    medio_nuevo = models.CharField(max_length=20, choices=PagoDeclarado.Medio.choices, blank=True)
+    valor_anterior = models.JSONField(default=dict, help_text="Forma de pago (o desglose) que tenía la guía al solicitar.")
+    motivo = models.TextField()
+    estado = models.CharField(max_length=12, choices=Estado.choices, default=Estado.PENDIENTE)
+    solicitada_por = models.ForeignKey(settings.AUTH_USER_MODEL, related_name="correcciones_guia_solicitadas", on_delete=models.PROTECT)
+    solicitada_en = models.DateTimeField(auto_now_add=True)
+    resuelta_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, related_name="correcciones_guia_resueltas", on_delete=models.PROTECT,
+    )
+    resuelta_en = models.DateTimeField(null=True, blank=True)
+    comentario_resolucion = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-solicitada_en"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["documento"], condition=models.Q(estado="pendiente"), name="una_correccion_pendiente_por_guia",
+            ),
+        ]
+
+    @property
+    def confirma_medio(self) -> bool:
+        return not self.medio_nuevo

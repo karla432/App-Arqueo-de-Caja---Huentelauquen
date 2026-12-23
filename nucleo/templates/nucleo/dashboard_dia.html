@@ -20,6 +20,7 @@
   <div style="font-size:13.5px;line-height:1.6">
     <strong style="color:var(--hu-maroon)">El día no puede aprobarse todavía.</strong>
     {% if not checklist.sin_excepciones_bloqueantes.ok %}{{ checklist.sin_excepciones_bloqueantes.detalle }}. {% endif %}
+    {% if not checklist.guias_con_cobro.ok %}{{ checklist.guias_con_cobro.detalle }}. {% endif %}
     {% if not checklist.arqueo_completo.ok %}{{ checklist.arqueo_completo.detalle }}. {% endif %}
     {% if not checklist.diferencias_autorizadas.ok %}{{ checklist.diferencias_autorizadas.detalle }}.{% endif %}
   </div>
@@ -114,6 +115,7 @@
       <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--hu-maroon);margin-bottom:10px">Para cerrar el día</div>
       <div style="font-size:13px;line-height:1.9">
         <div>{% if checklist.sin_excepciones_bloqueantes.ok %}✓{% else %}✗{% endif %}&nbsp; Resolver excepciones bloqueantes</div>
+        <div>{% if checklist.guias_con_cobro.ok %}✓{% else %}✗{% endif %}&nbsp; Cotejar guías con tarjeta con su cobro</div>
         <div>{% if checklist.arqueo_completo.ok %}✓{% else %}✗{% endif %}&nbsp; Registrar arqueo en todas las cajas</div>
         <div>{% if checklist.diferencias_autorizadas.ok %}✓{% else %}✗{% endif %}&nbsp; Autorizar diferencias sobre el umbral</div>
         <div>{% if checklist.deposito_registrado.ok %}✓{% else %}!{% endif %}&nbsp; Registrar depósito bancario</div>
