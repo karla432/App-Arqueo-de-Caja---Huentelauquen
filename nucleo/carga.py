@@ -80,7 +80,7 @@ def _persistir_ventas(dia: DiaArqueo, lote: LoteCarga, resultado) -> None:
             for linea in venta_importada.lineas
         ])
         PagoDeclarado.objects.bulk_create([
-            PagoDeclarado(venta=venta, medio=pago.medio, monto=pago.monto)
+            PagoDeclarado(venta=venta, medio=pago.medio, monto=pago.monto, proveedor_declarado=pago.proveedor)
             for pago in venta_importada.pagos
         ])
 

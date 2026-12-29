@@ -46,6 +46,7 @@ class PagoDeclarado:
     n_interno: int
     medio: str
     monto: float
+    proveedor: str = ""  # adquirente que ya se conoce por la forma de pago (tótem Wibo); vacío = lo dice el calce
 
 
 @dataclass
@@ -95,6 +96,26 @@ MEDIOS_LIBRO = {
     "REDELCOM": "debito",
 }
 
+# Tótem de ventas Wibo (Karla, 2026-12-29): funciona como preventa. Resto registra sus pedidos con un cliente propio
+# («carlos wibo-pedido») y el libro contable con la forma de pago WIBO, que siempre se cobra por Mercado Pago.
+MARCA_WIBO = "WIBO"
+PROVEEDOR_WIBO = "mercado_pago"
+CLIENTE_OCASIONAL = "CLIENTE OCASIONAL"
+
+
+def es_wibo(texto) -> bool:
+    return MARCA_WIBO in str(texto).upper()
+
+
+def normalizar_cliente(cliente: str) -> str:
+    return CLIENTE_OCASIONAL if es_wibo(cliente) else cliente
+
+
+def medio_de_cuenta(cuenta) -> str | None:
+    """Medio de pago de una cuenta (DESC_CTA) del libro contable, o None si la app no la conoce."""
+    nombre = str(cuenta).strip().upper()
+    return "debito" if es_wibo(nombre) else MEDIOS_LIBRO.get(nombre)
+
 
 def pagos_del_libro(libro) -> dict:
     """Medios de pago de cada boleta (FAC) según el libro contable: {N_COMP: {medio: monto}}. Un medio que la
@@ -107,10 +128,40 @@ def pagos_del_libro(libro) -> dict:
         monto = float(fila.get("DEBE") or 0) or float(fila.get("HABER") or 0)
         if not monto:
             continue
-        medio = MEDIOS_LIBRO.get(cuenta.upper(), cuenta.upper())
+        medio = medio_de_cuenta(cuenta) or cuenta.upper()
         por_medio = pagos.setdefault(fila["N_COMP"], {})
         por_medio[medio] = por_medio.get(medio, 0.0) + monto
     return pagos
+
+
+def comprobantes_wibo(libro) -> set:
+    """Boletas (FAC) cuya parte con débito en el libro contable es solo WIBO. Si además trae otra tarjeta de
+    débito, no se puede separar qué cobró cada adquirente y lo decide el calce."""
+    facturas = libro[libro["COD_COMP"] == "FAC"]
+    if "DESC_CTA" not in facturas:
+        return set()
+    wibo, otras = set(), set()
+    for comprobante, cuenta in zip(facturas["N_COMP"], facturas["DESC_CTA"]):
+        if es_wibo(cuenta):
+            wibo.add(comprobante)
+        elif medio_de_cuenta(cuenta) == "debito":
+            otras.add(comprobante)
+    return wibo - otras
+
+
+def aplicar_wibo(venta, pagos_libro: dict) -> bool:
+    """Marca como Mercado Pago la parte que el libro contable informa como WIBO. Si toda la comanda es WIBO y ventas
+    la trae en una columna que no es de tarjeta, manda el libro. Devuelve True si cambió el medio declarado."""
+    tarjetas = {p.medio: p for p in venta.pagos if p.medio in ("debito", "credito")}
+    pago = tarjetas.get("debito") or (tarjetas.get("credito") if "credito" not in pagos_libro else None)
+    if pago is not None:
+        pago.proveedor = PROVEEDOR_WIBO
+        return False
+    if set(pagos_libro) != {"debito"} or abs(pagos_libro["debito"] - venta.total_comanda) > 1:
+        return False
+    venta.pagos = [PagoDeclarado(n_interno=venta.n_interno, medio="debito", monto=venta.total_comanda,
+                                 proveedor=PROVEEDOR_WIBO)]
+    return True
 
 
 def comandas_sin_forma_de_pago(ventas) -> list:
@@ -260,7 +311,7 @@ def _armar_venta(n_interno: int, grupo, fecha: date) -> tuple[Venta, list[str]]:
         hora_cierre=str(cabecera["HORA CIERRE"]),
         fecha=fecha,
         total_comanda=float(cabecera["TOTAL_COMADA"]),
-        cliente=str(cabecera["CLIENTE"]),
+        cliente=normalizar_cliente(str(cabecera["CLIENTE"])),
         sucursal=str(cabecera["SUCURSAL"]),
     )
 
@@ -344,6 +395,7 @@ def importar_ventas_con_libro_contable(
     ventas: list[Venta] = []
 
     medios_libro = pagos_del_libro(libro)
+    wibo = comprobantes_wibo(libro)
     for comprobante, grupo in df.groupby("NRO. COMPROBANTE", sort=False):
         n_interno = mapa_n_interno.get(comprobante)
         if n_interno is None:
@@ -358,6 +410,9 @@ def importar_ventas_con_libro_contable(
             avisos_venta = [a for a in avisos_venta if "suma de medios" not in a]
             avisos.append(f"Comanda {venta.n_interno}: forma de pago tomada del libro contable "
                           f"({', '.join(sorted(medios_libro[comprobante]))}).")
+        if comprobante in wibo and aplicar_wibo(venta, medios_libro.get(comprobante, {})):
+            avisos.append(f"Comanda {venta.n_interno}: pagada en el tótem Wibo según el libro contable; se registra "
+                          "como tarjeta Mercado Pago aunque ventas por artículo traía otro medio.")
         avisos.extend(avisos_venta)
         ventas.append(venta)
 
@@ -400,7 +455,7 @@ def _documentos_del_libro(libro) -> tuple[list[DocumentoLibro], list[str]]:
             cabecera = grupo.iloc[0]
             pagos = []
             for _, fila in grupo.iterrows():
-                medio = MEDIOS_LIBRO.get(str(fila["DESC_CTA"]).strip())
+                medio = medio_de_cuenta(fila["DESC_CTA"])
                 debe, haber = float(fila["DEBE"] or 0), float(fila["HABER"] or 0)
                 monto = debe if cod_comp == "DES" else (haber or debe)  # NC (CRED/CRE): sale dinero → HABER
                 if medio is None:

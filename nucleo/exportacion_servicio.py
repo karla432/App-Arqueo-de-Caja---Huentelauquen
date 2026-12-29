@@ -49,6 +49,8 @@ PROVEEDOR_TARJETA_POR_DEFECTO = "transbank"
 
 
 def _proveedor_del_pago(pago: PagoDeclarado) -> str | None:
+    if pago.proveedor_declarado:  # tótem Wibo: siempre Mercado Pago, esté o no calzado
+        return pago.proveedor_declarado
     coincidencia = pago.coincidencias.first()
     if not coincidencia:
         return None

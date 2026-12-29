@@ -51,7 +51,9 @@ def _proveedor_del_pago(pago) -> str:
     """Karla, 2026-09-21: hoy solo hay casos de Transbank, pero se deja
     reconociendo Mercado Pago desde ya (cuenta 1104008 – Redelcom) para
     cuando aparezca un caso real. Mismo criterio que ya usa el archivo de
-    ventas: el movimiento con que calzó, o Transbank por defecto."""
+    ventas: el declarado (tótem Wibo), el movimiento con que calzó, o Transbank por defecto."""
+    if pago.proveedor_declarado:
+        return pago.proveedor_declarado
     coincidencia = pago.coincidencias.first()
     movimiento = coincidencia.movimientos.first() if coincidencia else None
     return movimiento.proveedor if movimiento else PROVEEDOR_POR_DEFECTO

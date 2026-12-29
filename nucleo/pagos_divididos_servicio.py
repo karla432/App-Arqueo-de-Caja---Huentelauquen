@@ -73,7 +73,7 @@ def _clave_odoo(pago: PagoDeclarado) -> str | None:
         return TRANSFERENCIA
     coincidencia = pago.coincidencias.first()
     movimiento = coincidencia.movimientos.first() if coincidencia else None
-    return movimiento.proveedor if movimiento else None
+    return (pago.proveedor_declarado or movimiento.proveedor) if movimiento else None
 
 
 def cuenta_de_medio_odoo(clave: str, config: ConfiguracionArqueoCaja) -> str | None:

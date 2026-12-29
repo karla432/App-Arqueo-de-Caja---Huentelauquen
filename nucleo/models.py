@@ -188,6 +188,9 @@ class PagoDeclarado(models.Model):
     # solo (control C3). Un pago reclasificado conserva el medio
     # declarado original y agrega el aprobado.
     medio_aprobado = models.CharField(max_length=20, choices=Medio.choices, blank=True)
+    # Adquirente que se conoce por la forma de pago declarada (Karla, 2026-12-29: WIBO = Mercado Pago). Vacío en
+    # el resto de los pagos: su adquirente es el del cobro con que calzan.
+    proveedor_declarado = models.CharField(max_length=30, blank=True)
 
     class Meta:
         constraints = [

@@ -14,7 +14,9 @@ import pandas as pd
 from django.db import transaction
 
 from arqueo_diario.importadores.comun import fechas_normalizadas
-from arqueo_diario.importadores.pos import MEDIOS_PAGO, _documentos_del_libro, pagos_del_libro
+from arqueo_diario.importadores.pos import (
+    MEDIOS_PAGO, PROVEEDOR_WIBO, _documentos_del_libro, comprobantes_wibo, pagos_del_libro,
+)
 from nucleo.models import DiaArqueo, EventoAuditoria, LoteCarga, PagoDeclarado, RegularizacionDocumento, Venta
 from nucleo.regularizacion_servicio import desglose_declarado_por_resto
 from nucleo.permisos import Permiso, exigir
@@ -50,6 +52,7 @@ def completar_desde_libro(dia: DiaArqueo, usuario) -> dict:
     libro = pd.read_excel(lote.ruta_almacenamiento_secundario, sheet_name=0, engine="openpyxl")
     libro = libro[fechas_normalizadas(libro["FEC_COMPR"]) == pd.Timestamp(dia.fecha)]
     medios = pagos_del_libro(libro)
+    wibo = comprobantes_wibo(libro)
     conocidos = set(MEDIOS_PAGO.values())
 
     completadas, sin_resolver = [], []
@@ -66,7 +69,10 @@ def completar_desde_libro(dia: DiaArqueo, usuario) -> dict:
             sin_resolver.append(venta.n_interno)
             continue
         for medio, monto in faltan.items():
-            PagoDeclarado.objects.create(venta=venta, medio=medio, monto=monto)
+            PagoDeclarado.objects.create(
+                venta=venta, medio=medio, monto=monto,
+                proveedor_declarado=PROVEEDOR_WIBO if medio == "debito" and venta.nro_comprobante in wibo else "",
+            )
         completadas.append({"comanda": venta.n_interno, "caja": venta.caja, "medios": faltan})
 
     guias = []
